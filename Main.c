@@ -242,7 +242,6 @@ void *create_window(u32 width, u32 height, const char *title);
 int init_audio(const char *filename);
 void free_mp3_decoder();
 
-
 void audio_data_callback(ma_device* pDevice, void* pOutput, const void* pInput, ma_uint32 frameCount)
 {
     (void)pInput; 
@@ -252,16 +251,13 @@ void audio_data_callback(ma_device* pDevice, void* pOutput, const void* pInput, 
     
     if (!audio->is_playing) 
     {
-        // Fill with silence when paused
         memset(output, 0, frameCount * audio->channels * sizeof(f32));
         return;
     }
     
-    // Calculate how many samples we can read
     i32 samples_available;
     if (audio->playback_write_pos >= audio->playback_read_pos) 
     {
-        // no wrap around
         samples_available = audio->playback_write_pos - audio->playback_read_pos;
     } 
     else 
@@ -284,7 +280,7 @@ void audio_data_callback(ma_device* pDevice, void* pOutput, const void* pInput, 
         for (i32 ch = 0; ch < audio->channels; ch++) 
         {
             output[frame * audio->channels + ch] = audio->playback_buffer[audio->playback_read_pos];
-            audio->playback_read_pos = (audio->playback_read_pos + 1) % audio->playback_buffer_size;
+            audio->playback_read_pos = INC_WRAP(audio->playback_read_pos, audio->playback_buffer_size);
         }
     }
     
