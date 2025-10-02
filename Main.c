@@ -398,7 +398,9 @@ void key_callback(GLFWwindow* window, int key, int scancode, int action, int mod
                 if (gc.g_audio.is_playing) 
                 {
                     // Pausing
+                    ma_device_stop(&gc.g_audio.audio_device);
                     gc.g_audio.is_playing = 0;
+                    gc.g_audio.audio_device_started = 0;
                     gc.g_audio.last_pause_time = current_time;
                     printf("Audio paused at %.2f seconds\n", get_audio_playback_time());
                 } 
@@ -410,6 +412,8 @@ void key_callback(GLFWwindow* window, int key, int scancode, int action, int mod
                         if (ma_device_start(&gc.g_audio.audio_device) == MA_SUCCESS) 
                         {
                             gc.g_audio.audio_device_started = 1;
+                            gc.g_audio.is_playing = 1;
+
                             printf("Audio device started\n");
                         } 
                         else 
@@ -433,9 +437,24 @@ void key_callback(GLFWwindow* window, int key, int scancode, int action, int mod
                 }
                 break;
             case GLFW_KEY_R:
-                mpg123_seek(gc.g_audio.mh, 0, SEEK_SET);
+                if (gc.g_audio.audio_device_started) {
+                    ma_device_stop(&gc.g_audio.audio_device);
+                }
+
+                switch(gc.g_audio.mode)
+                {
+                    case AUDIO_MODE_MP3:
+                        mpg123_seek(gc.g_audio.mh, 0, SEEK_SET);
+                        break;
+                    case AUDIO_MODE_WAV:
+                        drwav_seek_to_pcm_frame(&gc.g_audio.wav, 0);
+                        break;
+                    case AUDIO_MODE_DEBUG:
+                    case AUDIO_MODE_COUNT:
+                        break;
+                }
+
                 gc.g_audio.current_sample = 0;
-                
                 gc.g_audio.pause_offset = 0.0;
                 gc.g_audio.last_pause_time = 0.0;
                 
@@ -443,10 +462,14 @@ void key_callback(GLFWwindow* window, int key, int scancode, int action, int mod
                 
                 if (gc.g_audio.is_playing) {
                     // If playing, restart the timer from now
+                    ma_device_start(&gc.g_audio.audio_device);
+                    gc.g_audio.audio_device_started = 1;
                     gc.g_audio.audio_start_time = glfwGetTime();
                 } else {
                     // If paused, reset to indicate "not started yet"
                     gc.g_audio.audio_start_time = 0.0;
+                    gc.g_audio.audio_device_started = 0;
+                    gc.g_audio.is_playing = 0;
                 }
                 printf("Restarted at 0.00 seconds\n");
                 break;
@@ -573,12 +596,16 @@ void init_fft_cfg()
 
 int init_wav_decoder(const char *filename)
 {
-
     if (!drwav_init_file(&gc.g_audio.wav, filename, NULL)) 
     {
         fprintf(stderr, "drwav failed to open the file.\n");
         return -1;
     }
+    gc.g_audio.sample_rate = gc.g_audio.wav.sampleRate;
+    gc.g_audio.channels = gc.g_audio.wav.channels;
+    gc.g_audio.total_samples = gc.g_audio.wav.totalPCMFrameCount;
+    gc.g_audio.current_sample = 0;
+    gc.g_audio.buffer_pos = 0;
     return 0;
 }
 
@@ -2183,7 +2210,7 @@ bool init_all(u32 window_width, u32 window_height, const char *title)
     
     init_viz_params();
 
-    init_audio("..\\Resources\\NastyTrax - Kick Knocks Demo.mp3");
+    init_audio("..\\Resources\\Woman Of The World.wav");
 
     init_render_object(&waveform, FFT_SIZE, 
                       "..\\shaders\\vs.glsl", "..\\shaders\\fs.glsl");
