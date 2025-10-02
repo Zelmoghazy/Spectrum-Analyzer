@@ -18,7 +18,13 @@
 </p>
 
 <p align="center">
-  <img src="./Images/Waveform.png"
+  <img src="./Images/waveform.png"
+       width="100%" 
+       style="border-radius: 30px;"/>
+</p>
+
+<p align="center">
+  <img src="./Images/analyzer.gif"
        width="100%" 
        style="border-radius: 30px;"/>
 </p>
