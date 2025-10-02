@@ -90,6 +90,7 @@ typedef struct
     i32 buffer_pos;
     
     i32 is_playing;
+    i32 is_done;
     i32 audio_device_started;
     
     f64 audio_start_time;      // When audio started playing (wall clock time)
@@ -143,7 +144,6 @@ typedef struct
     f32 y;
     vec3f_t color;
 }circle_t;
-
 
 enum button_id
 {
@@ -237,6 +237,7 @@ void render_all(void);
 void init_shaders(void);
 f64 get_audio_playback_time();
 void flush_audio_buffers(void);
+int allocate_audio_buffers(void);
 void *create_window(u32 width, u32 height, const char *title);
 int init_audio(const char *filename);
 void free_mp3_decoder();
@@ -314,6 +315,11 @@ void window_refresh_callback(GLFWwindow* window)
     glfwSwapBuffers(window);
 }
 
+void window_pos_callback(GLFWwindow* window, int xpos, int ypos) 
+{
+    printf("Window moved to position: (%d, %d)\n",xpos, ypos);
+}
+
 void get_mouse_delta(f32 *xoffset, f32 *yoffset)
 {
     if (gc.firstMouse)
@@ -383,6 +389,95 @@ void drop_callback(GLFWwindow* window, int count, const char** paths)
     }
 }
 
+void toggle_audio()
+{
+    f64 current_time = glfwGetTime();
+    
+    if (gc.g_audio.is_playing) 
+    {
+        // Pausing
+        ma_device_stop(&gc.g_audio.audio_device);
+        gc.g_audio.is_playing = 0;
+        gc.g_audio.audio_device_started = 0;
+        gc.g_audio.last_pause_time = current_time;
+        printf("Audio paused at %.2f seconds\n", get_audio_playback_time());
+    } 
+    else 
+    {
+        // Resuming
+        if(!gc.g_audio.is_done)
+        {
+            if (!gc.g_audio.audio_device_started) 
+            {
+                if (ma_device_start(&gc.g_audio.audio_device) == MA_SUCCESS) 
+                {
+                    gc.g_audio.audio_device_started = 1;
+                    gc.g_audio.is_playing = 1;
+    
+                    printf("Audio device started\n");
+                } 
+                else 
+                {
+                    fprintf(stderr, "Failed to start audio device\n");
+                    return;
+                }
+            }
+            if (gc.g_audio.audio_start_time == 0.0) 
+            {
+                // First time playing
+                gc.g_audio.audio_start_time = current_time;
+            } 
+            else
+            {
+                // Resuming from pause
+                gc.g_audio.pause_offset += current_time - gc.g_audio.last_pause_time;
+            }
+            gc.g_audio.is_playing = 1;
+            printf("Audio resumed at %.2f seconds\n", get_audio_playback_time());
+        }
+    }
+}
+
+void restart_audio()
+{
+    if (gc.g_audio.audio_device_started) {
+        ma_device_stop(&gc.g_audio.audio_device);
+    }
+
+    switch(gc.g_audio.mode)
+    {
+        case AUDIO_MODE_MP3:
+            mpg123_seek(gc.g_audio.mh, 0, SEEK_SET);
+            break;
+        case AUDIO_MODE_WAV:
+            drwav_seek_to_pcm_frame(&gc.g_audio.wav, 0);
+            break;
+        case AUDIO_MODE_DEBUG:
+        case AUDIO_MODE_COUNT:
+            break;
+    }
+
+    gc.g_audio.is_done = 0;
+    gc.g_audio.current_sample = 0;
+    gc.g_audio.pause_offset = 0.0;
+    gc.g_audio.last_pause_time = 0.0;
+    
+    flush_audio_buffers();
+    
+    if (gc.g_audio.is_playing) {
+        // If playing, restart the timer from now
+        ma_device_start(&gc.g_audio.audio_device);
+        gc.g_audio.audio_device_started = 1;
+        gc.g_audio.audio_start_time = glfwGetTime();
+    } else {
+        // If paused, reset to indicate "not started yet"
+        gc.g_audio.audio_start_time = 0.0;
+        gc.g_audio.audio_device_started = 0;
+        gc.g_audio.is_playing = 0;
+    }
+    printf("Restarted at 0.00 seconds\n");
+}
+
 void key_callback(GLFWwindow* window, int key, int scancode, int action, int mods) 
 {
     (void)window;
@@ -393,85 +488,10 @@ void key_callback(GLFWwindow* window, int key, int scancode, int action, int mod
     {
         switch (key) {
             case GLFW_KEY_SPACE:
-                f64 current_time = glfwGetTime();
-                
-                if (gc.g_audio.is_playing) 
-                {
-                    // Pausing
-                    ma_device_stop(&gc.g_audio.audio_device);
-                    gc.g_audio.is_playing = 0;
-                    gc.g_audio.audio_device_started = 0;
-                    gc.g_audio.last_pause_time = current_time;
-                    printf("Audio paused at %.2f seconds\n", get_audio_playback_time());
-                } 
-                else 
-                {
-                    // Resuming
-                    if (!gc.g_audio.audio_device_started) 
-                    {
-                        if (ma_device_start(&gc.g_audio.audio_device) == MA_SUCCESS) 
-                        {
-                            gc.g_audio.audio_device_started = 1;
-                            gc.g_audio.is_playing = 1;
-
-                            printf("Audio device started\n");
-                        } 
-                        else 
-                        {
-                            fprintf(stderr, "Failed to start audio device\n");
-                            break;
-                        }
-                    }
-                    if (gc.g_audio.audio_start_time == 0.0) 
-                    {
-                        // First time playing
-                        gc.g_audio.audio_start_time = current_time;
-                    } 
-                    else
-                    {
-                        // Resuming from pause
-                        gc.g_audio.pause_offset += current_time - gc.g_audio.last_pause_time;
-                    }
-                    gc.g_audio.is_playing = 1;
-                    printf("Audio resumed at %.2f seconds\n", get_audio_playback_time());
-                }
+                toggle_audio();
                 break;
             case GLFW_KEY_R:
-                if (gc.g_audio.audio_device_started) {
-                    ma_device_stop(&gc.g_audio.audio_device);
-                }
-
-                switch(gc.g_audio.mode)
-                {
-                    case AUDIO_MODE_MP3:
-                        mpg123_seek(gc.g_audio.mh, 0, SEEK_SET);
-                        break;
-                    case AUDIO_MODE_WAV:
-                        drwav_seek_to_pcm_frame(&gc.g_audio.wav, 0);
-                        break;
-                    case AUDIO_MODE_DEBUG:
-                    case AUDIO_MODE_COUNT:
-                        break;
-                }
-
-                gc.g_audio.current_sample = 0;
-                gc.g_audio.pause_offset = 0.0;
-                gc.g_audio.last_pause_time = 0.0;
-                
-                flush_audio_buffers();
-                
-                if (gc.g_audio.is_playing) {
-                    // If playing, restart the timer from now
-                    ma_device_start(&gc.g_audio.audio_device);
-                    gc.g_audio.audio_device_started = 1;
-                    gc.g_audio.audio_start_time = glfwGetTime();
-                } else {
-                    // If paused, reset to indicate "not started yet"
-                    gc.g_audio.audio_start_time = 0.0;
-                    gc.g_audio.audio_device_started = 0;
-                    gc.g_audio.is_playing = 0;
-                }
-                printf("Restarted at 0.00 seconds\n");
+                restart_audio();
                 break;
             case GLFW_KEY_1: 
             case GLFW_KEY_2: 
@@ -692,6 +712,7 @@ int init_audio(const char *filename)
     gc.g_audio.mode = AUDIO_MODE_MP3;
     gc.g_audio.waveform = WAVE_SINE;
     gc.g_audio.is_playing = 0;
+    gc.g_audio.is_done = 0;
     gc.g_audio.audio_device_started = 0;
     
     const char* ext = get_file_extension(filename);
@@ -718,40 +739,11 @@ int init_audio(const char *filename)
 
     init_fft_cfg();
 
-    gc.g_audio.audio_buffer = malloc(BUFFER_SIZE * sizeof(f32));
-    gc.g_audio.fft_input = malloc(FFT_SIZE * sizeof(f32));
-
-    gc.g_audio.spectrum = malloc(SPECTRUM_BANDS_MAX * sizeof(f32));
-    gc.g_audio.spectrum_smoothed = malloc(SPECTRUM_BANDS_MAX * sizeof(f32));
-
-    // Allocate a buffer that can hold 2 seconds of audio
-    gc.g_audio.playback_buffer_size = 2 * gc.g_audio.sample_rate * gc.g_audio.channels;
-    gc.g_audio.playback_buffer = malloc(gc.g_audio.playback_buffer_size * sizeof(f32));
-    gc.g_audio.playback_read_pos = 0;
-    gc.g_audio.playback_write_pos = 0;
-
-    gc.g_audio.audio_start_time = 0.0;
-    gc.g_audio.pause_offset = 0.0;
-    gc.g_audio.last_pause_time = 0.0;
-    gc.g_audio.samples_per_update = gc.g_audio.sample_rate / gc.current_fps;
-
+    allocate_audio_buffers();
+        
     /* Debug */
     gc.g_audio.audio_dbg_freq = 20.0f;
     animation_start((u64)&gc.g_audio.audio_dbg_freq, 20.0f, 0.0f, 18000.0f, 0.0f, 10.0f, EASE_IN_OUT_CUBIC);
-
-    if (!gc.g_audio.audio_buffer || !gc.g_audio.fft_input ||
-        !gc.g_audio.fft_output   || !gc.g_audio.spectrum  || 
-        !gc.g_audio.spectrum_smoothed || !gc.g_audio.playback_buffer) 
-    {
-        fprintf(stderr, "Memory allocation failed\n");
-        return -1;
-    }
-
-    memset(gc.g_audio.audio_buffer, 0, BUFFER_SIZE * sizeof(f32));
-    memset(gc.g_audio.fft_input, 0, FFT_SIZE * sizeof(f32));
-    memset(gc.g_audio.spectrum, 0, SPECTRUM_BANDS_MAX * sizeof(f32));
-    memset(gc.g_audio.spectrum_smoothed, 0, SPECTRUM_BANDS_MAX * sizeof(f32));
-    memset(gc.g_audio.playback_buffer, 0, gc.g_audio.playback_buffer_size * sizeof(f32));
 
     init_audio_device();
     
@@ -1030,6 +1022,7 @@ void *create_window(u32 width, u32 height, const char *title)
     glfwSetScrollCallback(window, scroll_callback);
     glfwSetMouseButtonCallback(window, mouse_button_callback);
     glfwSetDropCallback(window, drop_callback);
+    glfwSetWindowPosCallback(window, window_pos_callback);
 
     glewExperimental = GL_TRUE;
     GLenum err = glewInit();
@@ -1121,6 +1114,42 @@ float frequency_compensation(int bin, int total_bins, float sample_rate)
     float compensation = 1.0f + log_freq * 0.8f; 
     
     return compensation;
+}
+
+int allocate_audio_buffers(void)
+{
+    gc.g_audio.audio_buffer = malloc(BUFFER_SIZE * sizeof(f32));
+    gc.g_audio.fft_input = malloc(FFT_SIZE * sizeof(f32));
+
+    gc.g_audio.spectrum = malloc(SPECTRUM_BANDS_MAX * sizeof(f32));
+    gc.g_audio.spectrum_smoothed = malloc(SPECTRUM_BANDS_MAX * sizeof(f32));
+
+    // Allocate a buffer that can hold 2 seconds of audio
+    gc.g_audio.playback_buffer_size = 2 * gc.g_audio.sample_rate * gc.g_audio.channels;
+    gc.g_audio.playback_buffer = malloc(gc.g_audio.playback_buffer_size * sizeof(f32));
+    gc.g_audio.playback_read_pos = 0;
+    gc.g_audio.playback_write_pos = 0;
+
+    gc.g_audio.audio_start_time = 0.0;
+    gc.g_audio.pause_offset = 0.0;
+    gc.g_audio.last_pause_time = 0.0;
+    gc.g_audio.samples_per_update = gc.g_audio.sample_rate / gc.current_fps;
+
+    if (!gc.g_audio.audio_buffer || !gc.g_audio.fft_input ||
+        !gc.g_audio.fft_output   || !gc.g_audio.spectrum  || 
+        !gc.g_audio.spectrum_smoothed || !gc.g_audio.playback_buffer) 
+    {
+        fprintf(stderr, "Memory allocation failed\n");
+        return -1;
+    }
+        
+    memset(gc.g_audio.audio_buffer, 0, BUFFER_SIZE * sizeof(f32));
+    memset(gc.g_audio.fft_input, 0, FFT_SIZE * sizeof(f32));
+    memset(gc.g_audio.spectrum, 0, SPECTRUM_BANDS_MAX * sizeof(f32));
+    memset(gc.g_audio.spectrum_smoothed, 0, SPECTRUM_BANDS_MAX * sizeof(f32));
+    memset(gc.g_audio.playback_buffer, 0, gc.g_audio.playback_buffer_size * sizeof(f32));
+
+    return 0;
 }
 
 void flush_audio_buffers(void)
@@ -1235,6 +1264,7 @@ void update_audio_analysis()
             else if (err == MPG123_DONE) 
             {
                 gc.g_audio.is_playing = 0;
+                gc.g_audio.is_done = 1;
             }
             break;
         }
@@ -1256,6 +1286,7 @@ void update_audio_analysis()
             else 
             {
                 gc.g_audio.is_playing = 0;
+                gc.g_audio.is_done = 1;
             }
             break;
         }
@@ -2210,7 +2241,7 @@ bool init_all(u32 window_width, u32 window_height, const char *title)
     
     init_viz_params();
 
-    init_audio("..\\Resources\\Woman Of The World.wav");
+    init_audio("..\\Resources\\NastyTrax - Kick Knocks Demo.mp3");
 
     init_render_object(&waveform, FFT_SIZE, 
                       "..\\shaders\\vs.glsl", "..\\shaders\\fs.glsl");
