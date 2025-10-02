@@ -1079,3 +1079,117 @@ void animation_get(u64 id, f32 *current_x, f32 *current_y)
         }
     }
 }
+
+// Core polar coordinate structure
+typedef struct {
+    float radius;
+    float angle;  // in radians
+} polar_t;
+
+// Radial segment definition (like a pizza slice)
+typedef struct {
+    float inner_radius;
+    float outer_radius;
+    float angle_start;
+    float angle_end;
+} radial_segment_t;
+
+// Radial layout configuration
+typedef struct {
+    float center_x, center_y;
+    float scale_x, scale_y;      // for aspect ratio correction
+    int num_segments;
+    float inner_radius;
+    float outer_radius;
+    float rotation;              // global rotation offset
+    float gap_factor;            // 0.0 = touching, 1.0 = full gaps
+} radial_layout_t;
+
+static inline void polar_to_cartesian(polar_t polar, float center_x, float center_y, 
+                                      float scale_x, float scale_y,
+                                      float *out_x, float *out_y) 
+{
+    *out_x = center_x + (polar.radius * cosf(polar.angle)) * scale_x;
+    *out_y = center_y + (polar.radius * sinf(polar.angle)) * scale_y;
+}
+
+static inline float radial_angle_step(int num_segments, float gap_factor) 
+{
+    float full_step = (2.0f * M_PI) / num_segments;
+    return full_step * (1.0f - gap_factor * 0.5f);
+}
+
+// Get segment definition for index i
+static inline radial_segment_t radial_get_segment(radial_layout_t *layout, int i, float height) 
+{
+    float angle_step = radial_angle_step(layout->num_segments, layout->gap_factor);
+    
+    radial_segment_t seg;
+    seg.angle_start = (i * angle_step) + layout->rotation;
+    seg.angle_end = ((i + 1) * angle_step) + layout->rotation;
+    seg.inner_radius = layout->inner_radius;
+    seg.outer_radius = layout->inner_radius + height * (layout->outer_radius - layout->inner_radius);
+    
+    return seg;
+}
+
+
+// Generate 4 corner vertices for a radial segment (trapezoid)
+typedef struct {
+    float x, y;
+} point2d_t;
+
+typedef struct {
+    point2d_t inner1, inner2, outer1, outer2;
+} radial_quad_t;
+
+static inline radial_quad_t radial_segment_to_quad(radial_layout_t *layout, radial_segment_t seg) 
+{
+    radial_quad_t quad;
+    
+    polar_to_cartesian((polar_t){seg.inner_radius, seg.angle_start}, 
+                       layout->center_x, layout->center_y, layout->scale_x, layout->scale_y,
+                       &quad.inner1.x, &quad.inner1.y);
+    
+    polar_to_cartesian((polar_t){seg.inner_radius, seg.angle_end}, 
+                       layout->center_x, layout->center_y, layout->scale_x, layout->scale_y,
+                       &quad.inner2.x, &quad.inner2.y);
+    
+    polar_to_cartesian((polar_t){seg.outer_radius, seg.angle_start}, 
+                       layout->center_x, layout->center_y, layout->scale_x, layout->scale_y,
+                       &quad.outer1.x, &quad.outer1.y);
+    
+    polar_to_cartesian((polar_t){seg.outer_radius, seg.angle_end}, 
+                       layout->center_x, layout->center_y, layout->scale_x, layout->scale_y,
+                       &quad.outer2.x, &quad.outer2.y);
+    
+    return quad;
+}
+
+void render_radial_menu(const char **items, int num_items) 
+{
+    radial_layout_t layout = {
+        .center_x = 0.0f, .center_y = 0.0f,
+        .scale_x = 1.0f, .scale_y = 1.0f,
+        .num_segments = num_items,
+        .inner_radius = 0.2f,
+        .outer_radius = 0.5f,
+        .rotation = 0.0f,
+        .gap_factor = 0.1f
+    };
+    
+    for (int i = 0; i < num_items; i++) {
+        radial_segment_t seg = radial_get_segment(&layout, i, 1.0f);
+        // Calculate segment center for text placement
+        float mid_angle = (seg.angle_start + seg.angle_end) / 2.0f;
+        float mid_radius = (seg.inner_radius + seg.outer_radius) / 2.0f;
+        
+        float text_x, text_y;
+        polar_to_cartesian((polar_t){mid_radius, mid_angle}, 
+                          layout.center_x, layout.center_y, 
+                          layout.scale_x, layout.scale_y,
+                          &text_x, &text_y);
+        
+        // Draw segment background + text at (text_x, text_y)
+    }
+}

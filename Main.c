@@ -1,5 +1,6 @@
 #include "GL/glew.h"
 #include "GLFW/glfw3.h"
+#include "include/util.h"
 
 #define STB_IMAGE_IMPLEMENTATION
 #define STB_IMAGE_WRITE_IMPLEMENTATION
@@ -237,6 +238,9 @@ void init_shaders(void);
 f64 get_audio_playback_time();
 void flush_audio_buffers(void);
 void *create_window(u32 width, u32 height, const char *title);
+int init_audio(const char *filename);
+void free_mp3_decoder();
+
 
 void audio_data_callback(ma_device* pDevice, void* pOutput, const void* pInput, ma_uint32 frameCount)
 {
@@ -374,8 +378,9 @@ void mouse_button_callback(GLFWwindow* window, int button, int action, int mods)
 
 void drop_callback(GLFWwindow* window, int count, const char** paths) 
 {
-    for (int i = 0; i < count; i++)
+    for (int i = 0; i < count; i++){
         printf("Dropped file: %s\n", paths[i]);
+    }
 }
 
 void key_callback(GLFWwindow* window, int key, int scancode, int action, int mods) 
@@ -566,6 +571,17 @@ void init_fft_cfg()
     #endif
 }
 
+int init_wav_decoder(const char *filename)
+{
+
+    if (!drwav_init_file(&gc.g_audio.wav, filename, NULL)) 
+    {
+        fprintf(stderr, "drwav failed to open the file.\n");
+        return -1;
+    }
+    return 0;
+}
+
 int init_mp3_decoder(const char *filename)
 {
     int err;
@@ -582,7 +598,6 @@ int init_mp3_decoder(const char *filename)
         return -1;
     }
 
-    // Ensure that it wont change
     
     if ((err = mpg123_open(gc.g_audio.mh, filename)) != MPG123_OK) {
         fprintf(stderr, "mpg123_open failed: %s\n", mpg123_plain_strerror(err));
@@ -600,8 +615,9 @@ int init_mp3_decoder(const char *filename)
         fprintf(stderr, "Unexpected audio format: %d (expected %d)\n", encoding, MPG123_ENC_SIGNED_16);
         return -1;
     }
-
+    
     mpg123_format_none(gc.g_audio.mh);
+    // Ensure that it wont change
     mpg123_format(gc.g_audio.mh, rate, MPG123_MONO | MPG123_STEREO, MPG123_ENC_SIGNED_16);
 
     gc.g_audio.sample_rate = rate;
@@ -620,6 +636,11 @@ void free_mp3_decoder()
         mpg123_delete(gc.g_audio.mh);
         mpg123_exit();
     }
+}
+
+void free_wav_decoder()
+{
+    drwav_uninit(&gc.g_audio.wav);
 }
 
 i32 init_audio_device()
@@ -646,7 +667,28 @@ int init_audio(const char *filename)
     gc.g_audio.is_playing = 0;
     gc.g_audio.audio_device_started = 0;
     
-    init_mp3_decoder(filename);
+    const char* ext = get_file_extension(filename);
+    if(!ext){
+        fprintf(stderr,"Couldn't parse the file extension.");
+        return -1;
+    }
+
+    if(!strncmp(ext,"mp3",strlen(ext)))
+    {
+        init_mp3_decoder(filename);
+        gc.g_audio.mode = AUDIO_MODE_MP3;
+    }
+    else if(!strncmp(ext,"wav",strlen(ext)))
+    {
+        init_wav_decoder(filename);
+        gc.g_audio.mode = AUDIO_MODE_WAV;
+    }
+    else
+    {
+        fprintf(stderr,"No decoder available for the %s file format.",ext);
+        return -1;
+    }
+
     init_fft_cfg();
 
     gc.g_audio.audio_buffer = malloc(BUFFER_SIZE * sizeof(f32));
@@ -1178,11 +1220,7 @@ void update_audio_analysis()
                 which is what we actually used in all the previous code
                 we refer to it as Sample = (one time point across all channels)
             */ 
-            drwav_uint64 samples_read = drwav_read_pcm_frames_s16(
-                &gc.g_audio.wav, 
-                samples_to_read, 
-                (drwav_int16*)buffer
-            );
+            drwav_uint64 samples_read = drwav_read_pcm_frames_s16(&gc.g_audio.wav, samples_to_read, (drwav_int16*)buffer);
 
             if (samples_read > 0) 
             {
