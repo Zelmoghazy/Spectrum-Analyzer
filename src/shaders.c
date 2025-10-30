@@ -108,5 +108,6 @@ void setVec3(unsigned int ID, const char* name, vec3f_t *vector)
 void setMat4(unsigned int ID, const char* name, mat4x4_t *matrix) 
 {
     unsigned int loc = glGetUniformLocation(ID, name);
+    /* my matrix implementation is row major and I wont change it !! */
     glUniformMatrix4fv(loc, 1, GL_TRUE, matrix);
 }

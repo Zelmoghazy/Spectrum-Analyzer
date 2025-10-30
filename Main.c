@@ -110,16 +110,23 @@ typedef struct
 typedef struct 
 {
     i32 viz_mode;           
+
     f32 sensitivity;
     f32 decay_rate;
     f32 color_hue;
-    i32 show_peaks;
-
-    i32 num_bars;           
-    f32 bar_spacing;      
     f32 glow_intensity;   
     f32 color_speed;      
+    i32 num_bars;           
+    f32 bar_spacing;      
+    
+    i32 show_peaks;
+    i32 color_cycle;
     i32 logarithmic;    
+    i32 filled_spectrum;
+
+    f32 slope_compensation;
+    f32 slope_center_freq;
+    i32 window_type;
 } viz_params_t;
 
 typedef struct 
@@ -165,7 +172,6 @@ typedef struct
     i32 is_hovered;
     i32 is_touched;
 }button_t;
-
 
 struct context_t
 {
@@ -341,10 +347,6 @@ void mouse_callback(GLFWwindow* window, f64 xpos, f64 ypos)
 
     f32 xoffset, yoffset;
     get_mouse_delta(&xoffset, &yoffset);
-
-    if(gc.right_button_down)
-    {
-    }
 }
 
 void scroll_callback(GLFWwindow* window, double xoffset, double yoffset) 
@@ -368,13 +370,19 @@ void mouse_button_callback(GLFWwindow* window, int button, int action, int mods)
     if (button == GLFW_MOUSE_BUTTON_LEFT)
     {
         gc.left_button_down = (action == GLFW_PRESS);
-        if(gc.left_button_down)
-        {
-        }
     }
     else if (button == GLFW_MOUSE_BUTTON_RIGHT)
     {
         gc.right_button_down = (action == GLFW_PRESS);
+    }
+
+    if(gc.right_button_down)
+    {
+        printf("Right Click\n");
+    }
+    if(gc.left_button_down)
+    {
+        printf("Left Click\n");
     }
 }
 
@@ -495,6 +503,9 @@ void key_callback(GLFWwindow* window, int key, int scancode, int action, int mod
             case GLFW_KEY_4:
                 gc.g_viz.viz_mode = key - GLFW_KEY_1;
                 printf("Visualization mode: %d\n", gc.g_viz.viz_mode);
+                if(gc.g_viz.viz_mode == 3){
+                    gc.g_viz.num_bars = 64;
+                }
                 break;
             case GLFW_KEY_UP:
                 gc.g_viz.sensitivity = fminf(gc.g_viz.sensitivity + 0.1f, 5.0f);
@@ -550,6 +561,23 @@ void key_callback(GLFWwindow* window, int key, int scancode, int action, int mod
                 gc.g_audio.mode = AUDIO_MODE_MP3;
             }
             break;
+            case GLFW_KEY_S:
+                if (mods & GLFW_MOD_SHIFT) {
+                    gc.g_viz.slope_compensation = fmaxf(gc.g_viz.slope_compensation - 0.5f, 0.0f);
+                } else {
+                    gc.g_viz.slope_compensation = fminf(gc.g_viz.slope_compensation + 0.5f, 12.0f);
+                }
+                printf("Slope compensation: %.1f dB/octave\n", gc.g_viz.slope_compensation);
+                break;
+                
+            // NEW: Window type cycling
+            case GLFW_KEY_W:
+                gc.g_viz.window_type = (gc.g_viz.window_type + 1) % 4;
+                printf("Window: %s\n", 
+                    gc.g_viz.window_type == 0 ? "Rectangular" :
+                    gc.g_viz.window_type == 1 ? "Hamming" :
+                    gc.g_viz.window_type == 2 ? "Blackman-Harris" : "Blackman");
+                break;
             case GLFW_KEY_F11:
                 glfwMaximizeWindow(gc.window);
             break;
@@ -893,13 +921,18 @@ void init_viz_params(void)
         .viz_mode = 0,
         .sensitivity = 1.0f,
         .decay_rate = 0.95f,
-        .color_hue = 0.0f,
+        .color_hue = 0.2f,
         .show_peaks = 0,
         .num_bars = SPECTRUM_BANDS_MAX,         
         .bar_spacing = 0.0f,    
-        .glow_intensity = 0.5f,
+        .glow_intensity = 0.2f,
         .color_speed = 0.5f,
-        .logarithmic = 1    
+        .logarithmic = 1 ,
+        .color_cycle = 0 ,
+
+        .slope_compensation = 4.5f,
+        .slope_center_freq = 1000.0f,
+        .window_type = 2
     };
 }
 
@@ -1224,6 +1257,60 @@ static void fill_audio_buffers(i16 *buffer, i32 samples)
     gc.g_audio.current_sample += samples;
 }
 
+// smoothing function tapers the edges of a signal toward zero before applying Fourier Transform.
+void apply_window_function(f32 *buffer, i32 buf_size, i32 window_type, f32 *power_correction)
+{
+    f32 dwindowpos = M_PI * 2.0f / buf_size;
+
+    for (i32 i = 0; i < buf_size; i++)
+    {
+        f32 windowpos = i * dwindowpos;
+        f32 window_value;
+        
+        switch(window_type)
+        {
+            case 1: // Hamming
+                window_value = 0.53836f - cosf(windowpos) * 0.46164f;
+                break;
+                
+            case 2: // Blackman-Harris
+                window_value = 0.35875f - 0.48829f * cosf(windowpos) + 
+                              0.14128f * cosf(2.0f * windowpos) - 
+                              0.01168f * cosf(3.0f * windowpos);
+                break;
+                
+            case 3: // Blackman
+                window_value = 0.42f - 0.5f * cosf(windowpos) + 
+                              0.08f * cosf(2.0f * windowpos);
+                break;
+                
+            case 0: // Rectangular
+            default:
+                window_value = 1.0f;
+                break;
+        }
+        
+        buffer[i] *= window_value;
+    }
+    
+    // no idea how to calculate it correctly ??
+    *power_correction = 10.0f;
+}
+
+f32 calculate_slope_compensation(i32 bin, f32 sample_rate, f32 slope_db_per_octave, f32 center_freq)
+{
+    if (bin <= 0 || slope_db_per_octave == 0.0f)
+        return 1.0f;
+
+    f32 frequency = (f32)bin * sample_rate / (2.0f * FFT_SIZE);
+    if (frequency <= 0.0f)
+        return 1.0f;
+
+    f32 octaves = logf(frequency / center_freq) / logf(2.0f);
+    f32 compensation_db = slope_db_per_octave * octaves;
+    return powf(10.0f, compensation_db / 20.0f);
+}
+
 void update_audio_analysis() 
 {
     if (!gc.g_audio.is_playing)
@@ -1234,7 +1321,6 @@ void update_audio_analysis()
         }
         return;
     }
-    
     
     i32 samples_to_read = get_next_audio_block_samples();
     
@@ -1344,13 +1430,18 @@ void update_audio_analysis()
         memcpy(&gc.g_audio.fft_input[first_part], gc.g_audio.audio_buffer, second_part * sizeof(f32));
     }
     
+    #if 0
     // Apply Hanning window
-    // smoothing function tapers the edges of a signal toward zero before applying Fourier Transform.
     for (i32 i = 0; i < FFT_SIZE; i++) 
     {
         f32 window = 0.5f * (1.0f - cosf(2.0f * M_PI * i / (FFT_SIZE - 1)));
         gc.g_audio.fft_input[i] *= window;
     }
+    #endif
+
+    f32 power_correction;
+
+    apply_window_function(gc.g_audio.fft_input, FFT_SIZE, gc.g_viz.window_type, &power_correction);
 
     memset(gc.g_audio.spectrum, 0, SPECTRUM_BANDS_MAX * sizeof(f32));
     
@@ -1403,17 +1494,11 @@ void update_audio_analysis()
     #endif
 
     
-    f32 noise_threshold = 0.05f;
-    f32 nyquist_freq = gc.g_audio.sample_rate / 2.0f;
+    f32 noise_floor_db = -90.0f; 
+    f32 noise_threshold_linear = powf(10.0f, noise_floor_db / 20.0f);
 
-    for (i32 i = 0; i < SPECTRUM_BANDS_MAX; i++) 
+    for (i32 i = 1; i < SPECTRUM_BANDS_MAX; i++) 
     {
-        if (i == 0) {
-            // Remove DC component
-            gc.g_audio.spectrum[i] = 0.0f;
-            continue;
-        }
-
         f32 real,imag = 0.0f;
 
         #ifdef KISS_FFT
@@ -1433,20 +1518,39 @@ void update_audio_analysis()
         #endif
 
         // Compensate for windowing
-        magnitude *= 2.0f;
+        magnitude *= power_correction;
 
-        // f32 frequency = (f32)i * nyquist_freq / (SPECTRUM_BANDS_MAX - 1);
+        f32 slope_gain = calculate_slope_compensation(i, gc.g_audio.sample_rate, 
+                                                      gc.g_viz.slope_compensation,
+                                                      gc.g_viz.slope_center_freq);
+        magnitude *= slope_gain;
 
-        // f32 compensation = 1.0f;
-        // compensation *= frequency_compensation(i, SPECTRUM_BANDS_MAX, gc.g_audio.sample_rate);
-
-        // magnitude *= compensation;
-
-        f32 normalized = Clamp(magnitude * gc.g_viz.sensitivity * 3.0f, 0.0f, 1.0f);
-
-        if (normalized < noise_threshold) {
-            normalized = 0.0f;
+        if (magnitude < noise_threshold_linear) {
+            magnitude = noise_threshold_linear;
         }
+
+        /*
+            Decibels are a relative measurement unit it is 10 times the decimal logarithm 
+            of the ratio between two values of a variable. The calculation of decibels uses a
+            logarithm to allow very large or very small relations to be represented with a 
+            conveniently small number.
+
+            When expressing a power ratio, it is defined as ten times the logarithm in base 10.
+            That is, a change in power by a factor of 10 corresponds to a 10 dB change in level.
+
+            Sound Power = Area * Sound Intensity
+            Sound Intensity = (Sound Pressure)^2 / (Acoustic Impedance ??)
+            dB = 10log(Power/Power_ref) = 20log(Pressure/Pressure_ref)
+         */
+        f32 magnitude_db = 20.0f * log10f(magnitude+ 1e-6f);
+        
+        f32 min_db = -90.0f;
+        f32 max_db = 0.0f;
+
+        f32 normalized = Clamp(NORMALIZE(magnitude_db, min_db, max_db), 0.0f, 1.0f);
+
+        normalized *= gc.g_viz.sensitivity;
+        normalized = Clamp(normalized, 0.0f, 1.0f);
         
         gc.g_audio.spectrum[i] = normalized;
         
@@ -1566,6 +1670,26 @@ void draw_render_object_line_loop(render_obj_t *obj, vertex_t *vertices, f32 lin
     glLineWidth(1.0f); // Reset line width
 }
 
+void draw_render_object_polygon(render_obj_t *obj, vertex_t *vertices) 
+{
+    glBindBuffer(GL_ARRAY_BUFFER, obj->vbo);
+    glBufferSubData(GL_ARRAY_BUFFER, 0, obj->vertex_count * sizeof(vertex_t), vertices);
+    
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    
+    // Enable polygon smoothing for anti-aliased edges (optional)
+    glEnable(GL_POLYGON_SMOOTH);
+    glHint(GL_POLYGON_SMOOTH_HINT, GL_NICEST);
+
+    glBindVertexArray(obj->vao);
+    glDrawArrays(GL_TRIANGLE_FAN, 0, obj->vertex_count);
+    glBindVertexArray(0);
+    
+    glDisable(GL_POLYGON_SMOOTH);
+    glDisable(GL_BLEND);
+}
+
 void render_spectrum_bars() 
 {
     i32 num_bars = gc.g_viz.num_bars;
@@ -1643,38 +1767,17 @@ void render_spectrum_bars()
         
         f32 height = height_sum / (f32)bin_count;
         
-        /*
-            Decibels are a relative measurement unit it is 10 times the decimal logarithm 
-            of the ratio between two values of a variable. The calculation of decibels uses a
-            logarithm to allow very large or very small relations to be represented with a 
-            conveniently small number.
-
-            When expressing a power ratio, it is defined as ten times the logarithm in base 10.
-            That is, a change in power by a factor of 10 corresponds to a 10 dB change in level.
-
-            Sound Power = Area * Sound Intensity
-            Sound Intensity = (Sound Pressure)^2 / (Acoustic Impedance ??)
-            dB = 10log(Power/Power_ref) = 20log(Pressure/Pressure_ref)
-         */
-        // Convert to dB scale for proper visualization
-        f32 amplitude_db = 20.0f * log10f(height + 1e-6f);
-        f32 min_db = -60.0f;
-        f32 max_db = 0.0f;
-        
-        f32 normalized_amplitude = NORMALIZE(amplitude_db, min_db, max_db);
-        normalized_amplitude = Clamp(normalized_amplitude, 0.0f, 1.0f);
-        
-        height = powf(normalized_amplitude, 0.5f) * 2.0f;  // Scale to fill screen
+        height *= 2.0f;
         
         f32 y_bottom = -1.0f;
         f32 y_top = y_bottom + height;
         
         f32 screen_position_ratio = (float)i / (float)(num_bars - 1);
-        f32 base_hue = gc.g_viz.color_hue + screen_position_ratio * 0.3f;
-        f32 final_hue = base_hue;
-        
-        f32 saturation = 0.8f + height * 0.2f;
-        f32 value = 0.4f + height * 0.6f + gc.g_viz.glow_intensity * 0.2f;
+        f32 base_hue = gc.g_viz.color_hue + screen_position_ratio * 0.5f;
+        f32 final_hue = fmodf(base_hue, 1.0f);
+
+        f32 saturation = LERP_F32(0.3f, 1.0f, height);
+        f32 value = LERP_F32(0.2f, 1.0f, height) + gc.g_viz.glow_intensity * 0.1f;
         
         f32 r, g, b;
         hsv_to_rgb(fmodf(final_hue, 1.0f), saturation, value, &r, &g, &b);
@@ -1713,6 +1816,7 @@ void render_spectrum_bars()
     draw_render_object(&spectrum_bars, vertices);
 }
 
+#if 0
 void render_spectrum_lines() 
 {
     i32 num_bars = gc.g_viz.num_bars;
@@ -1809,6 +1913,175 @@ void render_spectrum_lines()
 
     draw_render_object_line_strip(&spectrum_lines,vertices,2.0f);
 }
+#endif
+
+void catmull_rom_point(f32 t, vertex_t p0, vertex_t p1, vertex_t p2, vertex_t p3, vertex_t *out)
+{
+    f32 t2 = t * t;
+    f32 t3 = t2 * t;
+    
+    // Catmull-Rom basis matrix coefficients
+    f32 c0 = -0.5f * t3 + t2 - 0.5f * t;
+    f32 c1 = 1.5f * t3 - 2.5f * t2 + 1.0f;
+    f32 c2 = -1.5f * t3 + 2.0f * t2 + 0.5f * t;
+    f32 c3 = 0.5f * t3 - 0.5f * t2;
+    
+    out->x = c0 * p0.x + c1 * p1.x + c2 * p2.x + c3 * p3.x;
+    out->y = c0 * p0.y + c1 * p1.y + c2 * p2.y + c3 * p3.y;
+    out->r = c0 * p0.r + c1 * p1.r + c2 * p2.r + c3 * p3.r;
+    out->g = c0 * p0.g + c1 * p1.g + c2 * p2.g + c3 * p3.g;
+    out->b = c0 * p0.b + c1 * p1.b + c2 * p2.b + c3 * p3.b;
+}
+
+void render_spectrum_lines() 
+{
+    i32 num_bars = gc.g_viz.num_bars;
+
+    vertex_t *control_points = ARENA_ALLOC(gc.frame_arena, sizeof(vertex_t) * num_bars);   
+
+    f32 total_width = 2.0f;   
+    f32 point_spacing = total_width / (num_bars - 1);
+
+    float min_freq = 20.0f;
+    float max_freq = 20000.0f;
+    float nyquist_freq = gc.g_audio.sample_rate / 2.0f;
+    
+    if (nyquist_freq < max_freq) {
+        max_freq = nyquist_freq;
+    }
+    
+    int max_bin = (int)((max_freq / nyquist_freq) * (SPECTRUM_BANDS_MAX - 1));
+    max_bin = Clamp(max_bin, 1, SPECTRUM_BANDS_MAX - 1);
+    
+    i32 usable_bins = max_bin - 1;
+
+    for (i32 i = 0; i < num_bars; i++) 
+    {
+        f32 x_pos = -1.0f + i * point_spacing;
+        f32 frequency_ratio = (f32)i / (f32)(num_bars-1);
+        i32 bin_start, bin_end;
+
+        if (gc.g_viz.logarithmic) 
+        {
+            f32 bar_ratio_start = (f32)i / (f32)num_bars;
+            f32 bar_ratio_end = (f32)(i + 1) / (f32)num_bars;
+            
+            f32 log_min = log10f(min_freq);
+            f32 log_max = log10f(max_freq);
+            
+            f32 freq_start = powf(10.0f, LERP_F32(log_min, log_max, bar_ratio_start));
+            f32 freq_end = powf(10.0f, LERP_F32(log_min, log_max, bar_ratio_end));
+            
+            bin_start = (int)((freq_start / max_freq) * usable_bins) + 1;
+            bin_end = (int)((freq_end / max_freq) * usable_bins) + 1;
+        } 
+        else 
+        {
+            bin_start = (int)((f32)i / (f32)num_bars * usable_bins) + 1;
+            bin_end = (int)((f32)(i + 1) / (f32)num_bars * usable_bins) + 1;
+        }
+
+        bin_start = Clamp(bin_start, 1, max_bin);
+        bin_end = Clamp(bin_end, 1, max_bin);
+        
+        if (bin_end <= bin_start) {
+            bin_end = bin_start + 1;
+        }
+        
+        f32 height_sum = 0.0f;
+        i32 bin_count = bin_end - bin_start;
+        
+        for (i32 bin = bin_start; bin < bin_end; bin++) {
+            height_sum += gc.g_audio.spectrum_smoothed[bin];
+        }
+        
+        f32 height = height_sum / (f32)bin_count;
+
+        height *= 2.0f;
+
+        f32 y_bottom = -1.0f;
+        f32 y_pos = y_bottom + height;
+
+        f32 base_hue = gc.g_viz.color_hue + frequency_ratio * 0.3f;
+        f32 hue_shift = sinf(glfwGetTime() * gc.g_viz.color_speed + frequency_ratio * 6.28f) * 0.1f;
+        f32 final_hue = base_hue + hue_shift;
+
+        f32 saturation = 0.8f + height * 0.2f;
+        f32 value = 0.4f + height * 0.6f + gc.g_viz.glow_intensity * 0.2f;
+
+        f32 r, g, b;
+        hsv_to_rgb(fmodf(final_hue, 1.0f), saturation, value, &r, &g, &b);
+
+        control_points[i] = (vertex_t){x_pos, y_pos, r, g, b};
+    }
+
+    i32 subdivisions = 8;
+    i32 curve_vertices = (num_bars - 1) * subdivisions + 1;
+    
+    vertex_t *vertices;
+    i32 vertex_count = 0;
+
+    if (gc.g_viz.filled_spectrum) 
+    {
+        i32 max_vertices = curve_vertices + 4;
+        vertices = ARENA_ALLOC(gc.frame_arena, sizeof(vertex_t) * max_vertices);
+
+        vertex_t first_curve = control_points[0];
+        vertices[vertex_count++] = (vertex_t){
+            -1.0f, -1.0f,
+            first_curve.r * 0.3f, first_curve.g * 0.3f, first_curve.b * 0.3f
+        };
+
+        for (i32 i = 0; i < num_bars - 1; i++) 
+        {
+            vertex_t p0 = (i > 0) ? control_points[i - 1] : control_points[i];
+            vertex_t p1 = control_points[i];
+            vertex_t p2 = control_points[i + 1];
+            vertex_t p3 = (i < num_bars - 2) ? control_points[i + 2] : control_points[i + 1];
+
+            for (i32 j = 0; j < subdivisions; j++) 
+            {
+                f32 t = (f32)j / (f32)subdivisions;
+                catmull_rom_point(t, p0, p1, p2, p3, &vertices[vertex_count++]);
+            }
+        }
+        
+        vertices[vertex_count++] = control_points[num_bars - 1];
+
+        vertex_t last_curve = control_points[num_bars - 1];
+        vertices[vertex_count++] = (vertex_t){
+            1.0f, -1.0f,
+            last_curve.r * 0.3f, last_curve.g * 0.3f, last_curve.b * 0.3f
+        };
+
+        spectrum_lines.vertex_count = vertex_count;
+        draw_render_object_polygon(&spectrum_lines, vertices);
+    }
+    else 
+    {
+        vertices = ARENA_ALLOC(gc.frame_arena, sizeof(vertex_t) * curve_vertices);
+
+        for (i32 i = 0; i < num_bars - 1; i++) 
+        {
+            vertex_t p0 = (i > 0) ? control_points[i - 1] : control_points[i];
+            vertex_t p1 = control_points[i];
+            vertex_t p2 = control_points[i + 1];
+            vertex_t p3 = (i < num_bars - 2) ? control_points[i + 2] : control_points[i + 1];
+
+            for (i32 j = 0; j < subdivisions; j++) 
+            {
+                f32 t = (f32)j / (f32)subdivisions;
+                catmull_rom_point(t, p0, p1, p2, p3, &vertices[vertex_count++]);
+            }
+        }
+        
+        // Add the last point of the curve
+        vertices[vertex_count++] = control_points[num_bars - 1];
+
+        spectrum_lines.vertex_count = vertex_count;
+        draw_render_object_line_strip(&spectrum_lines, vertices, 2.0f);
+    }
+}
 
 void render_radial_spectrum() 
 {
@@ -1887,12 +2160,10 @@ void render_radial_spectrum()
         float outer_x2 = center_x + (radius * cosf(angle2)) * scale_x;
         float outer_y2 = center_y + (radius * sinf(angle2)) * scale_y;
         
-        // Triangle 1 (inner1, inner2, outer1)
         vertices[vertex_idx] = (vertex_t){inner_x1, inner_y1, r, g, b}; vertex_idx++;
         vertices[vertex_idx] = (vertex_t){inner_x2, inner_y2, r, g, b}; vertex_idx++;
         vertices[vertex_idx] = (vertex_t){outer_x1, outer_y1, r, g, b}; vertex_idx++;
         
-        // Triangle 2 (inner2, outer2, outer1)
         vertices[vertex_idx] = (vertex_t){inner_x2, inner_y2, r, g, b}; vertex_idx++;
         vertices[vertex_idx] = (vertex_t){outer_x2, outer_y2, r, g, b}; vertex_idx++;
         vertices[vertex_idx] = (vertex_t){outer_x1, outer_y1, r, g, b}; vertex_idx++;
@@ -2147,9 +2418,11 @@ void draw_spectrum()
 
     render_grid();
     
-    gc.g_viz.color_hue += 0.001f * gc.g_viz.color_speed;
-    if (gc.g_viz.color_hue > 1.0f) 
+    if(gc.g_viz.color_cycle){
+        gc.g_viz.color_hue += 0.001f * gc.g_viz.color_speed;
+        if (gc.g_viz.color_hue > 1.0f) 
         gc.g_viz.color_hue -= 1.0f;
+    }
 
     glUseProgram(0);
 }

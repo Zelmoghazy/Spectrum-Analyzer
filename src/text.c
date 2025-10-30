@@ -545,15 +545,16 @@ void Text_RenderTextInternal(Text *text, char *textStr) {
         vertices[4 * charIndex + 3].y = y0;
         vertices[4 * charIndex + 3].s = text->glyphs[glyphIndex].s1;
         vertices[4 * charIndex + 3].t = text->glyphs[glyphIndex].t0;
-                    vertices[4*charIndex + 3].r = charColor.r;
-            vertices[4*charIndex + 3].g = charColor.g;
-            vertices[4*charIndex + 3].b = charColor.b;
-                        indices[6*charIndex + 0] = 4*charIndex + 0; // Top-left
-            indices[6*charIndex + 1] = 4*charIndex + 1; // Bottom-left
-            indices[6*charIndex + 2] = 4*charIndex + 3; // Top-right
-            indices[6*charIndex + 3] = 4*charIndex + 3; // Top-right
-            indices[6*charIndex + 4] = 4*charIndex + 1; // Bottom-left
-            indices[6*charIndex + 5] = 4*charIndex + 2; // Bottom-right
+        vertices[4*charIndex + 3].r = charColor.r;
+        vertices[4*charIndex + 3].g = charColor.g;
+        vertices[4*charIndex + 3].b = charColor.b;
+        
+        indices[6*charIndex + 0] = 4*charIndex + 0; // Top-left
+        indices[6*charIndex + 1] = 4*charIndex + 1; // Bottom-left
+        indices[6*charIndex + 2] = 4*charIndex + 3; // Top-right
+        indices[6*charIndex + 3] = 4*charIndex + 3; // Top-right
+        indices[6*charIndex + 4] = 4*charIndex + 1; // Bottom-left
+        indices[6*charIndex + 5] = 4*charIndex + 2; // Bottom-right
             
             currentX += glyphs[glyphIndex].advance;
             charIndex++;
@@ -594,7 +595,7 @@ void Text_RenderTextInternal(Text *text, char *textStr) {
         glEnableVertexAttribArray(2);
     }
 
-        void draw()
+    void draw()
     {
         if(gc.reload){
             updateShaders();

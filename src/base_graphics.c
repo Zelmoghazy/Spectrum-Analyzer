@@ -1080,6 +1080,35 @@ void animation_get(u64 id, f32 *current_x, f32 *current_y)
     }
 }
 
+#if 0
+void animation_pingpong(u64 id, f32 start_x, f32 start_y, 
+                     f32 target_x, f32 target_y, 
+                     f32 duration, easing_type easing)
+{
+
+    static bool reached_top = false;
+    static bool reached_bottom = false;
+
+    f32 start = MIN(start_x, target_x);
+    f32 end = MAX(start_x, target_x);
+    f32 current;
+    animation_get(id, &current, &y);
+
+    if(current >= end-epsilon && !reached_top)
+    {
+        animation_start((u64)&current , end, 0.0f, start, 0.0f, duration, easing);
+        reached_bottom = false;
+        reached_top = true;
+    }
+    else if(current <= start+epsilon && !reached_bottom)
+    {
+        animation_start((u64)&current ,start, 0.0f, end, 0.0f, duration, easing);
+        reached_top = false;
+        reached_bottom = true;
+    }
+}
+#endif
+
 // Core polar coordinate structure
 typedef struct {
     float radius;

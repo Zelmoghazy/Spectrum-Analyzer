@@ -60,11 +60,19 @@
         (y) = tmp;    \
     } while (0)
 
+#define Stringify_(S) #S
+#define Stringify(S) Stringify_(S)
+#define Glue_(A,B) A##B
+#define Glue(A,B) Glue_(A,B)
+
+#define EPSILON_F32  (1e-6f)
+#define EPSILON_F64  (1e-12)
 #define COMPARE_FLOATS(a,b,epsilon) (fabs(a - b) <= epsilon * fabs(a))
 
 #define MASK(w,m,f)     (w ^= (-f ^ w) & m)            // Conditionally set or clear bits  if (f) is true ->  w |= m; else w &= ~m;
 #define SIGN(v)         ((v) > 0) - ((v) < 0)
 #define ABS(v)          ((v < 0) ? -(unsigned)v : v)
+
 
 #define KB(n)           (((u64)(n)) << 10)
 #define MB(n)           (((u64)(n)) << 20)
@@ -80,36 +88,49 @@
 #define MAX3(a,b,c)     ((a) > (b) ? ((a) > (c) ? (a) : (c)) : ((b) > (c) ? (b) : (c)))
 #define MIN3(a,b,c)     ((a) < (b) ? ((a) < (c) ? (a) : (c)) : ((b) < (c) ? (b) : (c)))
 
+#define MAX_F32(a, b)  ((COMPARE_FLOATS((a), (b), EPSILON_F32) || (a) > (b)) ? (a) : (b))
+#define MIN_F32(a, b)  ((COMPARE_FLOATS((a), (b), EPSILON_F32) || (a) < (b)) ? (a) : (b))
+
+#define MAX_F64(a, b)  ((COMPARE_FLOATS((a), (b), EPSILON_F64) || (a) > (b)) ? (a) : (b))
+#define MIN_F64(a, b)  ((COMPARE_FLOATS((a), (b), EPSILON_F64) || (a) < (b)) ? (a) : (b))
+
+#define MAX3_F32(a, b, c)  (MAX_F32(MAX_F32((a), (b)), (c)))
+#define MIN3_F32(a, b, c)  (MIN_F32(MIN_F32((a), (b)), (c)))
+
+#define MAX3_F64(a, b, c)  (MAX_F64(MAX_F64((a), (b)), (c)))
+#define MIN3_F64(a, b, c)  (MIN_F64(MIN_F64((a), (b)), (c)))
+
 #define CEIL_DIV(x, y)  (((x) + (y) - 1) / (y))
 #define ALIGN_UP(x, y)  ((((x) + (y) - 1) / (y)) * (y))
+
 
 #define FPS(n)          (1000/n)
 
 #define RANGE_CONVERT(value, from_min, from_max, to_min, to_max) \
     (((value) - (from_min)) * ((to_max) - (to_min)) / ((from_max) - (from_min)) + (to_min))
-
-#define NORMALIZE(val, min, max) (((val) - (min)) / ((max) - (min)))
-
-#define WRAP_INDEX(pos, size)   (((pos) + (size)) % (size))
-#define INC_WRAP(pos, size)     (((pos) + (1)) % (size))
-
-#define FRAND_MAX                 32767  
-
-#define RAND_FLOAT()              (f32)fast_rand() / ((f32)FRAND_MAX + 1.0f)
-#define RAND_FLOAT_RANGE(min,max) (min + (max-min) * (RAND_FLOAT()))
-
-/*
+    
+    #define NORMALIZE(val, min, max) (((val) - (min)) / ((max) - (min)))
+    
+    #define WRAP_INDEX(pos, size)   (((pos) + (size)) % (size))
+    #define INC_WRAP(pos, size)     (((pos) + (1)) % (size))
+    
+    #define FRAND_MAX                 32767  
+    
+    #define RAND_FLOAT()              (f32)fast_rand() / ((f32)FRAND_MAX + 1.0f)
+    #define RAND_FLOAT_RANGE(min,max) (min + (max-min) * (RAND_FLOAT()))
+    
+    /*
     - start = starting value
     - end = ending value
     - t = progress from 0.0 to 1.0 (0% to 100%) 
- */
-#define LERP_F32(start, end, t)     ((f32)((start) + ((end) - (start)) * (t)))
-#define LERP_F64(start, end, t)     ((f64)((start) + ((end) - (start)) * (t)))
-
+    */
+    #define LERP_F32(start, end, t)     ((f32)((start) + ((end) - (start)) * (t)))
+    #define LERP_F64(start, end, t)     ((f64)((start) + ((end) - (start)) * (t)))
+    
 /*
-    value = LERP(a, b, t)
-    t = INVERSE_LERP(a, b, value) 
- */
+value = LERP(a, b, t)
+t = INVERSE_LERP(a, b, value) 
+*/
 #define INVERSE_LERP(a, b, value)   (((value) - (a)) / ((b) - (a)))
 
 #define ClampTop(A,X)               MIN(A,X)
